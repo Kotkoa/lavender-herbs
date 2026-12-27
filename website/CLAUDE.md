@@ -114,72 +114,61 @@ Animated vertical bars (CSS `scaleY` + `rotate`, staggered per element). Hero: 6
 - Nav: `68px` height, fixed, transparent-to-glass on scroll
 - Grids: 3-col -> 2-col (1024px) -> 1-col (768px)
 
-## Support System (Stripe + Supabase)
+## Support System (Stripe + Cloudflare Worker)
 
 Support page at `/donate` — "Grow the Lavender Field": voluntary support payments via Stripe Payment Link.
 Every €1 adds one bush to the public field counter, goal 10,000. Payments carry no obligations; the only thank-you is a
 free wallpaper email, not something the payment buys — keep the copy free of planting promises. Never call payments
 "loans" anywhere (Stripe prohibits lending services).
 
-### Architecture
-
 ```
 Stripe Payment Link -> Stripe Checkout
-  -> Stripe webhook (`checkout.session.completed` / async payment success)
-  -> Supabase Edge Function (stripe-webhook)
-  -> process_donation(ext_id, `stripe`, qty, cents, donor) RPC (atomic, idempotent)
-  -> Resend thank-you email with wallpaper links (once per session: `donations.thank_you_sent_at`)
-  -> Supabase Realtime -> frontend updates field visualization
+  -> webhook -> Worker POST /stripe-webhook -> Resend thank-you email with wallpaper links
+/donate polls Worker GET /stats every 60 s -> Worker sums paid Checkout Sessions from Stripe (cached 60 s)
 ```
+
+There is no database: Stripe is the only source of truth.
 
 ### Key files
 
 ```
+worker/                                  # Cloudflare Worker `lavender-support` (repo root, outside the Next build)
+├── src/index.ts                         # GET /stats, POST /stripe-webhook
+├── src/thank-you-email.ts               # Thank-you email HTML/text
+├── test/index.test.ts
+└── wrangler.jsonc                       # Domain, Payment Link ID, live mode
 website/
-├── app/donate/page.tsx                          # Static page shell
-├── components/donate/
-│   ├── DonatePageClient.tsx                     # Client orchestrator
-│   ├── DonationField.tsx                        # Interactive field (50x20 grid, bush.png)
-│   ├── DonationControls.tsx                     # Stripe Payment Link CTA
-│   └── DonationProgress.tsx                     # Progress bar + stats
-├── hooks/useDonationCount.ts                    # Supabase Realtime subscription
-├── lib/supabase.ts                              # Lazy-initialized client (getSupabase())
-├── lib/stripe.ts                                # Stripe Payment Link accessor
-├── public/wallpapers/                           # Thank-you wallpapers + email previews
-└── supabase/
-    ├── functions/stripe-webhook/index.ts        # Deno Edge Function (Stripe)
-    ├── functions/stripe-webhook/thank-you-email.ts # Thank-you email HTML/text
-    └── migrations/                              # 001 schema + RPC; 002/003 applied history; 004 donor names cleared;
-                                                 # 005 thank_you_sent_at
+├── app/donate/page.tsx                  # Static page shell
+├── components/donate/                   # Field, controls, progress
+├── hooks/useDonationCount.ts            # Polls STATS_URL (lib/site.ts)
+├── lib/stripe.ts                        # Stripe Payment Link accessor
+└── public/wallpapers/                   # Thank-you wallpapers + email previews
 ```
+
+Worker commands (in `worker/`): `yarn check-types`, `yarn test`, `yarn deploy` (manual, not part of CI).
 
 ### External services
 
-- **Supabase project:** `uiixexvzjpjfuyoigmdf` (separate org, free plan — pauses when idle; restore via dashboard/MCP)
+- **Worker:** `https://api.lavenderherbs.org`; secrets `STRIPE_SECRET_KEY` (restricted, Checkout Sessions read),
+  `STRIPE_WEBHOOK_SECRET`, `RESEND_API_KEY` (sends from `support@lavenderherbs.org`)
 - **Domain:** `lavenderherbs.org` registered at Namecheap, DNS on Cloudflare (`chance`/`wren.ns.cloudflare.com`).
   GitHub Pages records are DNS-only (grey cloud). Cloudflare Email Routing: `support@lavenderherbs.org` →
   `kotkoa+support_lavenderherbs@gmail.com`
 - **Stripe:** `Kotkoa Lavender` (`acct_1UFxJlEbCLGxJE3e`) — Payment Link `plink_1UJYUEEbCLGxJE3eJWIniNly`,
-  webhook `we_1UJYVqEbCLGxJE3eQLZRRwY5`; the same account also receives Ko-fi payouts
-- **GitHub Variables:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_STRIPE_PAYMENT_LINK`
-- **Supabase secrets:** `STRIPE_SECRET_KEY` (restricted key, Checkout Sessions read), `STRIPE_WEBHOOK_SECRET`,
-  `RESEND_API_KEY` (sends from `support@lavenderherbs.org`; domain verified in Resend 2026-09-30)
+  webhook `we_1UrCWwEbCLGxJE3eNeghHQVz`; the same account also receives Ko-fi payouts
+- **GitHub Variables:** `NEXT_PUBLIC_STRIPE_PAYMENT_LINK`
 
 ### Important notes
 
-- `lib/supabase.ts` uses lazy init (`getSupabase()`) - required for static export SSG build
-- Edge Functions deploy with `--no-verify-jwt` (Stripe webhooks carry no Supabase JWT)
-- `stripe-webhook` counts only paid Checkout Sessions of the site Payment Link (`SITE_PAYMENT_LINK` constant — the
-  account also receives Ko-fi payments) priced in EUR (Adaptive Pricing: uses `currency_conversion` source
-  currency/amount) and ignores duplicate deliveries by Checkout Session ID
-- Payer names stay in Stripe only: the webhook stores `donor_name = null`
-- Thank-you email: sent after the counter update. Transient Resend failures (429, 5xx, 409
-  `concurrent_idempotent_requests`) return `500` so Stripe retries; permanent 4xx are logged and acknowledged with
-  `200`, leaving `thank_you_sent_at` NULL, so a Resend problem never gets the endpoint disabled. Copy thanks and says
-  support helps prepare the land — no planting promises. Wallpaper `size` strings in `thank-you-email.ts` must match
-  the files in `public/wallpapers/`
-- `supabase/` excluded from tsconfig (Deno runtime, different types)
-
+- Only paid Checkout Sessions of the site Payment Link count (the account also receives Ko-fi payments), priced in EUR
+  (Adaptive Pricing: the `currency_conversion` source currency/amount)
+- Bushes are the EUR amount divided by 100: a price other than €1, discounts or taxes on the link make `/stats` wrong
+  or fail with 502. Refunds are not subtracted
+- A new Payment Link needs `STRIPE_PAYMENT_LINK_ID` in `wrangler.jsonc` and a redeploy
+- Thank-you email: transient Resend failures (including 401/403, 429, 5xx) return `500` so Stripe retries; permanent
+  4xx are logged and acknowledged. Nothing records sent emails: Resend deduplicates by session ID for 24 hours only, so
+  check Resend before resending an old event. Wallpaper `size` strings in `thank-you-email.ts` must match the files in
+  `public/wallpapers/`
 
 ## Conventions
 
