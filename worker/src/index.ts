@@ -79,7 +79,9 @@ async function countSessions(env: Env): Promise<{ totalBushes: number, totalDono
 
   for (let page = 0; page < MAX_PAGES; page++) {
     const response = await fetch(url.href, init)
-    if (!response.ok) throw new Error(`Stripe HTTP ${response.status}`)
+    if (!response.ok) {
+      throw Object.assign(new Error('Stripe request failed'), { name: 'StripeHttpError', status: response.status })
+    }
     const { data, has_more: hasMore } = await response.json() as { data?: unknown, has_more?: unknown }
     if (!Array.isArray(data) || typeof hasMore !== 'boolean') throw new Error('Invalid Stripe page')
 
@@ -122,9 +124,9 @@ async function handleStats(env: Env, ctx: ExecutionContext): Promise<Response> {
     ctx.waitUntil(caches.default.put(key, response.clone()).catch(() => console.error('Stats cache write failed')))
     return response
   } catch (error) {
-    // Our own messages hold an HTTP status at most; other errors log their type only.
-    const { name, message } = error as Error
-    console.error('Stats failed:', name === 'Error' ? message : name)
+    // Messages may echo Stripe data: log the error type and the HTTP status only.
+    const { name, status = '' } = error as Error & { status?: number }
+    console.error('Stats failed:', name, status)
     return statsResponse({ error: 'stats_unavailable' }, 502)
   }
 }

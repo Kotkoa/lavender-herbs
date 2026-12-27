@@ -131,6 +131,19 @@ test('any broken page returns 502 without a partial total or a cache write', asy
   assert.equal(puts.length, 0)
 })
 
+test('stats logs carry the error type and status, never the message', async () => {
+  reply = () => new Response('SECRET-MARKER', { status: 403 })
+  await stats()
+  reply = () => Promise.reject(new Error('SECRET-MARKER'))
+  await stats()
+  reply = () => new Response('SECRET-MARKER')
+  await stats()
+  assert.equal(logs.length, 3)
+  assert.match(logs[0], /StripeHttpError 403/)
+  assert.match(logs[2], /SyntaxError/)
+  assert.doesNotMatch(logs.join('\n'), /SECRET/)
+})
+
 test('cache hit ignores the query and skips Stripe; cache read failure falls back', async () => {
   cached = async () => Response.json({ totalBushes: 6, totalDonors: 2 })
   assert.deepEqual(await (await stats('?bust=1')).json(), { totalBushes: 6, totalDonors: 2 })
