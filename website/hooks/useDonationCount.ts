@@ -21,12 +21,15 @@ export function useDonationCount(): DonationStats {
 
     async function poll() {
       controller = new AbortController()
+      const { signal } = controller
       // The deadline also covers reading the body.
       timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
       try {
-        const response = await fetch(STATS_URL, { cache: 'no-store', signal: controller.signal })
+        const response = await fetch(STATS_URL, { cache: 'no-store', signal })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const { totalBushes, totalDonors } = await response.json() as Record<string, unknown>
+        // A response that arrives past the deadline is an error even if fetch did not reject.
+        signal.throwIfAborted()
         if (typeof totalBushes !== 'number' || !Number.isSafeInteger(totalBushes) || totalBushes < 0 ||
           typeof totalDonors !== 'number' || !Number.isSafeInteger(totalDonors) || totalDonors < 0) {
           throw new Error('Invalid stats')
