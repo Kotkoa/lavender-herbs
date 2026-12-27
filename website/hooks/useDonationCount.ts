@@ -1,48 +1,52 @@
 import { useEffect, useState } from 'react'
-import { getSupabase } from '@/lib/supabase'
+import { STATS_URL } from '@/lib/site'
+
+const POLL_MS = 60_000
+const TIMEOUT_MS = 10_000
 
 interface DonationStats {
-  totalBushes: number
-  totalDonors: number
-  isLoading: boolean
+  totalBushes: number | null
+  totalDonors: number | null
+  hasError: boolean
 }
 
 export function useDonationCount(): DonationStats {
-  const [stats, setStats] = useState<DonationStats>({ totalBushes: 0, totalDonors: 0, isLoading: true })
+  const [stats, setStats] = useState<DonationStats>({ totalBushes: null, totalDonors: null, hasError: false })
 
   useEffect(() => {
-    const supabase = getSupabase()
     let mounted = true
+    let controller: AbortController
+    let timeout: ReturnType<typeof setTimeout>
+    let nextPoll: ReturnType<typeof setTimeout>
 
-    async function fetchStats() {
-      const { data } = await supabase
-        .from('donation_stats')
-        .select('total_bushes, total_donors')
-        .eq('id', 1)
-        .single()
-
-      if (mounted) {
-        setStats({
-          totalBushes: data?.total_bushes ?? 0,
-          totalDonors: data?.total_donors ?? 0,
-          isLoading: false,
-        })
+    async function poll() {
+      controller = new AbortController()
+      // The deadline also covers reading the body.
+      timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
+      try {
+        const response = await fetch(STATS_URL, { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const { totalBushes, totalDonors } = await response.json() as Record<string, unknown>
+        if (typeof totalBushes !== 'number' || !Number.isSafeInteger(totalBushes) || totalBushes < 0 ||
+          typeof totalDonors !== 'number' || !Number.isSafeInteger(totalDonors) || totalDonors < 0) {
+          throw new Error('Invalid stats')
+        }
+        if (mounted) setStats({ totalBushes, totalDonors, hasError: false })
+      } catch {
+        // Keep the last good numbers.
+        if (mounted) setStats((previous) => ({ ...previous, hasError: true }))
       }
+      clearTimeout(timeout)
+      if (mounted) nextPoll = setTimeout(poll, POLL_MS)
     }
 
-    fetchStats()
-    const channel = supabase
-      .channel('donation_stats_changes')
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'donation_stats' }, ({ new: updated }) => {
-        if (!mounted) return
-        const { total_bushes: totalBushes, total_donors: totalDonors } = updated as { total_bushes: number; total_donors: number }
-        setStats({ totalBushes, totalDonors, isLoading: false })
-      })
-      .subscribe()
+    void poll()
 
     return () => {
       mounted = false
-      void supabase.removeChannel(channel)
+      clearTimeout(timeout)
+      clearTimeout(nextPoll)
+      controller.abort()
     }
   }, [])
 

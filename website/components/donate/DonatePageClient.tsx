@@ -8,7 +8,7 @@ import DonationControls from './DonationControls'
 import DonationProgress from './DonationProgress'
 
 export default function DonatePageClient() {
-  const { totalBushes, totalDonors, isLoading } = useDonationCount()
+  const { totalBushes, totalDonors, hasError } = useDonationCount()
 
   return (
     <>
@@ -40,7 +40,7 @@ export default function DonatePageClient() {
             <GlassCard variant="feature">
               <div className="text-lg font-bold text-tone-900 mb-2">Voluntary tips</div>
               <p className="text-sm text-muted-light leading-relaxed">
-                Tips are gifts with no rewards or obligations. They support Kotkoa&apos;s projects, lavender included.
+                Tips are gifts with no obligations. They support Kotkoa&apos;s projects, lavender included. As a thank-you, we email you two free lavender wallpapers.
               </p>
             </GlassCard>
           </div>
@@ -91,7 +91,7 @@ export default function DonatePageClient() {
           <DonationProgress
             totalBushes={totalBushes}
             totalDonors={totalDonors}
-            isLoading={isLoading}
+            hasError={hasError}
           />
         </div>
       </section>

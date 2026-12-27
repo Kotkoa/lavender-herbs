@@ -36,7 +36,7 @@ export default function DonatePage() {
       <PageHero
         label="Support"
         title="Grow the Lavender Field."
-        subtitle="Support the field through Stripe: every €1 adds one bush to the counter, in real time."
+        subtitle="Support the field through Stripe: every €1 adds one bush to the counter."
       />
       <DonatePageClient />
     </>

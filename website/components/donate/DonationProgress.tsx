@@ -13,24 +13,24 @@ const MILESTONES = [
 ]
 
 interface DonationProgressProps {
-  totalBushes: number
-  totalDonors: number
-  isLoading: boolean
+  totalBushes: number | null
+  totalDonors: number | null
+  hasError: boolean
 }
 
-export default function DonationProgress({ totalBushes, totalDonors, isLoading }: DonationProgressProps) {
-  const animatedBushes = Math.round(useCountUp(totalBushes, 1200))
-  const animatedDonors = Math.round(useCountUp(totalDonors, 1200))
+export default function DonationProgress({ totalBushes, totalDonors, hasError }: DonationProgressProps) {
+  const animatedBushes = Math.round(useCountUp(totalBushes ?? 0, 1200))
+  const animatedDonors = Math.round(useCountUp(totalDonors ?? 0, 1200))
   const percentage = Math.min((animatedBushes / DONATION_GOAL) * 100, 100)
 
-  if (isLoading) {
-    return <div className="h-40 flex items-center justify-center"><div className="text-muted-light">Loading progress...</div></div>
+  if (totalBushes === null || totalDonors === null) {
+    return <div className="h-40 flex items-center justify-center"><div className="text-muted-light">{hasError ? 'The counter is temporarily unavailable.' : 'Loading progress...'}</div></div>
   }
 
   const cards = [
     { value: animatedBushes.toLocaleString(), label: 'Bushes Added' },
     { value: `${percentage.toFixed(1)}%`, label: 'Field Complete' },
-    { value: animatedDonors.toLocaleString(), label: 'Supporters' },
+    { value: animatedDonors.toLocaleString(), label: 'Contributions' },
   ]
 
   return (
